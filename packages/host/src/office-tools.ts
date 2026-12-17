@@ -5,6 +5,7 @@ import { z } from "zod";
 import type { DocumentContext, HostApp, ImportOptions, InsertImageOptions, OfficeOp, UiLocale } from "@officecli-agent/protocol";
 import type { StoredImageProvider } from "./config.js";
 import { generateImage, saveGeneratedImage } from "./image-gen.js";
+import { isWithinAny } from "./paths.js";
 import type { TaskpaneLink } from "./taskpane-link.js";
 import { normalizeReplaceArgs } from "./word-args.js";
 
@@ -38,11 +39,6 @@ function stringify(value: unknown): string {
   return JSON.stringify(value, null, 2);
 }
 
-function isInside(file: string, dir: string): boolean {
-  const rel = path.relative(dir, file);
-  return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
-}
-
 function sanitizeFileName(name: string | undefined, fallback: string): string {
   const base = (name ?? fallback).replace(/[\\/:*?"<>|]/g, "_").trim();
   return base.length > 0 ? base : fallback;
@@ -57,7 +53,7 @@ export function createOfficeTools(ctx: OfficeToolContext): Tool<unknown>[] {
   async function ensureReadable(filePath: string): Promise<string> {
     const abs = path.resolve(filePath);
     const roots = [ctx.workspaceDir, ...ctx.allowedDirectories];
-    if (!roots.some((root) => isInside(abs, path.resolve(root)))) {
+    if (!isWithinAny(abs, roots)) {
       const approved = await ctx.link.askPermission(
         { kind: "read", title: ctx.locale === "ja" ? "許可フォルダ外のファイルを読み取ります" : "Read a file outside the allowed folders", detail: abs },
         ctx.permissionTimeoutMs,

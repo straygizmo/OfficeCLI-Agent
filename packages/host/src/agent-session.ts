@@ -16,6 +16,7 @@ import { buildCatalog } from "./catalog.js";
 import { resolveApiKey, resolveBaseUrl, type HostConfig } from "./config.js";
 import { createOfficeTools } from "./office-tools.js";
 import { isOfficecliOnlyShell } from "./officecli-shell.js";
+import { isReadInsideRoots } from "./paths.js";
 import { createOfficecliTool } from "./officecli-tool.js";
 import { describeAuthError, isAuthError, probeAuthFailure, type ProbeTarget } from "./provider-errors.js";
 import { buildSystemPrompt } from "./system-prompt.js";
@@ -46,9 +47,16 @@ export class AgentSession {
   /** The BYOK provider this session talks to (undefined for Copilot), for explaining auth errors. */
   private byokTarget: ProbeTarget | undefined;
 
+  /**
+   * The allowed folders this session started with (the SDK got the same list); the pane assigns a new
+   * array when it changes them, so this snapshot stays put until the next chat.
+   */
+  private readonly allowedDirectories: readonly string[];
+
   constructor(private readonly opts: AgentSessionOptions) {
     this.settings = { ...opts.settings };
     this.workspaceDir = path.join(opts.config.workspaceRoot, this.id.slice(0, 8));
+    this.allowedDirectories = opts.config.allowedDirectories;
   }
 
   async start(): Promise<void> {
@@ -63,7 +71,7 @@ export class AgentSession {
       locale,
       link,
       workspaceDir: this.workspaceDir,
-      allowedDirectories: config.allowedDirectories,
+      allowedDirectories: [...this.allowedDirectories],
       permissionTimeoutMs: config.permissionTimeoutSeconds * 1000,
       workAcrossOpenFiles,
       // Read on every call: a provider saved from the pane works in the running chat.
@@ -98,7 +106,7 @@ export class AgentSession {
         : {}),
       events: { streaming: true },
       workingDirectory: this.workspaceDir,
-      filesystem: { additionalDirectories: config.allowedDirectories },
+      filesystem: { additionalDirectories: this.allowedDirectories },
       tools: {
         definitions: tools,
         excludedTools: this.settings.webSearch === false ? [...WEB_TOOL_NAMES] : undefined,
@@ -310,6 +318,10 @@ export class AgentSession {
     // Handler results use the decision vocabulary ("approve-once" / "reject"), not the
     // recorded-outcome vocabulary ("approved" / "denied-…"); the MCP flow rejects the latter.
     if (request.kind === "custom-tool" || (request.kind === "read" && autoReadOnly)) {
+      return { kind: "approve-once" };
+    }
+    // Reads inside the workspace and the allowed folders never ask, whatever the read-only toggle says.
+    if (isReadInsideRoots(request, [this.workspaceDir, ...this.allowedDirectories])) {
       return { kind: "approve-once" };
     }
     if (request.kind === "mcp" && autoReadOnly && request.readOnly) {
