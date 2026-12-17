@@ -256,7 +256,10 @@ export type ClientMessage =
   | { type: "imageProvider.listModels"; requestId: string; provider: ImageModelsQuery }
   /** Switch a Copilot CLI MCP server / skill on or off (live for the running session, persisted for the next). */
   | { type: "mcp.setEnabled"; name: string; enabled: boolean }
-  | { type: "skills.setEnabled"; name: string; enabled: boolean };
+  | { type: "skills.setEnabled"; name: string; enabled: boolean }
+  /** Add / remove a folder the agent may read and write without asking (saved; applies to new chats). */
+  | { type: "allowedDirectories.add"; path: string }
+  | { type: "allowedDirectories.remove"; path: string };
 
 // ---------------------------------------------------------------------------
 // Host -> task pane
@@ -315,6 +318,17 @@ export interface PermissionSummary {
   kind: string;
 }
 
+/** Most allowed folders the host keeps (config.json entries past this are ignored). */
+export const MAX_ALLOWED_DIRECTORIES = 5;
+
+/** Why a folder could not be added to the allowed folders (the pane words it in its own language). */
+export interface AllowedDirectoryError {
+  /** isRoot: a drive or share root (C:\, \\server\share); tooMany: MAX_ALLOWED_DIRECTORIES already. */
+  code: "notAbsolute" | "notFound" | "isRoot" | "tooMany" | "other";
+  /** The resolved folder path for notFound; the error text for other. */
+  detail?: string;
+}
+
 export type ServerMessage =
   | {
       type: "ready";
@@ -339,6 +353,8 @@ export type ServerMessage =
   /** Answer to imageProvider.listModels: model ids, likeliest first; `error` says why the list is empty. */
   | { type: "imageProvider.models"; requestId: string; models: string[]; error?: string }
   | { type: "catalog"; catalog: Catalog }
+  /** The saved allowed folders, after allowedDirectories.add / .remove; `error` says why an add was refused. */
+  | { type: "allowedDirectories"; allowedDirectories: string[]; error?: AllowedDirectoryError }
   | { type: "office.request"; requestId: string; op: OfficeOp }
   | { type: "agent.event"; event: AgentEvent }
   | { type: "permission.request"; permission: PermissionSummary }
