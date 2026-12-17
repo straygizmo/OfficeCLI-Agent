@@ -9,7 +9,7 @@ import { CopilotClient, RuntimeConnection, type Model } from "@microsoft/copilot
 import { WebSocketServer, type WebSocket } from "ws";
 import { ATTACHMENT_MAX_BYTES, ATTACHMENT_MAX_FILES, PROTOCOL_VERSION, WS_PATH, isClientMessage, type ClientMessage, type ModelSummary } from "@officecli-agent/protocol";
 import { AgentSession } from "./agent-session.js";
-import { deleteImageProvider, deleteProvider, imageProviderForListing, saveImageProvider, setMcpServerEnabled, setSkillEnabled, summarizeImageProvider, summarizeProviders, upsertProvider, type HostConfig } from "./config.js";
+import { addAllowedDirectory, AllowedDirectoryError, deleteImageProvider, deleteProvider, removeAllowedDirectory, imageProviderForListing, saveImageProvider, setMcpServerEnabled, setSkillEnabled, summarizeImageProvider, summarizeProviders, upsertProvider, type HostConfig } from "./config.js";
 import { listImageModels } from "./image-gen.js";
 import { TaskpaneLink } from "./taskpane-link.js";
 import { applyToggleToSessions } from "./toggles.js";
@@ -222,6 +222,21 @@ export async function startHost(config: HostConfig): Promise<HostServer> {
           setSkillEnabled(config, message.name, message.enabled);
           await applyToggleToSessions(sessions, "skill", message.name, message.enabled);
           await broadcastCatalog();
+          return current;
+        case "allowedDirectories.add":
+          try {
+            addAllowedDirectory(config, message.path);
+            link.send({ type: "allowedDirectories", allowedDirectories: config.allowedDirectories });
+          } catch (err) {
+            const error = err instanceof AllowedDirectoryError
+              ? { code: err.code, detail: err.detail }
+              : { code: "other" as const, detail: (err as Error).message ?? String(err) };
+            link.send({ type: "allowedDirectories", allowedDirectories: config.allowedDirectories, error });
+          }
+          return current;
+        case "allowedDirectories.remove":
+          removeAllowedDirectory(config, message.path);
+          link.send({ type: "allowedDirectories", allowedDirectories: config.allowedDirectories });
           return current;
         case "session.reset":
           if (current) {

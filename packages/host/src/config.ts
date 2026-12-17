@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { COPILOT_PROVIDER, DEFAULT_PORT, type ByokProviderInput, type ImageModelsQuery, type ImageProviderInput, type ImageProviderSummary, type ProviderSummary } from "@officecli-agent/protocol";
+import { COPILOT_PROVIDER, DEFAULT_PORT, MAX_ALLOWED_DIRECTORIES, type ByokProviderInput, type ImageModelsQuery, type ImageProviderInput, type ImageProviderSummary, type ProviderSummary } from "@officecli-agent/protocol";
 
 /** A BYOK provider as stored in config.json (includes the secret). */
 export interface StoredProvider extends ByokProviderInput {
@@ -104,7 +104,7 @@ export function loadConfig(overrides: Partial<HostConfig> = {}): HostConfig {
     fs.writeFileSync(CONFIG_FILE, JSON.stringify(defaults, null, 2) + "\n");
   }
   const merged: HostConfig = { ...defaults, ...fileConfig, ...overrides };
-  merged.allowedDirectories = (merged.allowedDirectories ?? []).map(expandHome);
+  merged.allowedDirectories = sanitizeAllowedDirectories((Array.isArray(merged.allowedDirectories) ? merged.allowedDirectories : []).map(expandHome));
   merged.certDir = expandHome(merged.certDir);
   merged.workspaceRoot = expandHome(merged.workspaceRoot);
   merged.providers = Array.isArray(merged.providers) ? merged.providers : [];
@@ -282,6 +282,76 @@ export function setMcpServerEnabled(config: HostConfig, name: string, enabled: b
 
 export function setSkillEnabled(config: HostConfig, name: string, enabled: boolean): void {
   config.disabledSkills = withName(config.disabledSkills, name, !enabled);
+  saveConfig(config);
+}
+
+/** Same folder on Windows: case-insensitive, without a trailing separator. */
+function sameDir(a: string, b: string): boolean {
+  const norm = (p: string) => path.resolve(p).replace(/[\\/]+$/, "").toLowerCase();
+  return norm(a) === norm(b);
+}
+
+/** True for a drive or share root (C:\, \\server\share\): allowing it would open the whole drive. */
+export function isRootDirectory(dir: string): boolean {
+  const resolved = path.resolve(dir);
+  return path.parse(resolved).root.replace(/[\\/]+$/, "").toLowerCase() === resolved.replace(/[\\/]+$/, "").toLowerCase();
+}
+
+const ALLOWED_DIRECTORY_MESSAGES = {
+  notAbsolute: () => "Enter an absolute folder path, e.g. C:\\Users\\you\\Documents.",
+  notFound: (detail?: string) => `Folder not found: ${detail}`,
+  isRoot: (detail?: string) => `A drive root cannot be an allowed folder: ${detail}`,
+  tooMany: () => `At most ${MAX_ALLOWED_DIRECTORIES} allowed folders.`,
+};
+
+/** A folder path the pane cannot add; `code` lets the pane word it in its own language. */
+export class AllowedDirectoryError extends Error {
+  constructor(
+    readonly code: keyof typeof ALLOWED_DIRECTORY_MESSAGES,
+    readonly detail?: string,
+  ) {
+    super(ALLOWED_DIRECTORY_MESSAGES[code](detail));
+  }
+}
+
+/** config.json's allowed folders without drive roots and past the limit (both reported on the console). */
+export function sanitizeAllowedDirectories(dirs: string[]): string[] {
+  const kept: string[] = [];
+  for (const dir of dirs) {
+    if (typeof dir !== "string" || !dir.trim()) continue;
+    if (isRootDirectory(dir)) console.warn(`[config] allowedDirectories: ignoring drive root ${dir}`);
+    else if (kept.length >= MAX_ALLOWED_DIRECTORIES) console.warn(`[config] allowedDirectories: ignoring ${dir} (at most ${MAX_ALLOWED_DIRECTORIES})`);
+    else kept.push(dir);
+  }
+  return kept;
+}
+
+/**
+ * Add a folder the agent may read/write. The path must be absolute and name an existing folder.
+ * A new array is assigned, so running sessions keep the list they started with; new chats use the new one.
+ */
+export function addAllowedDirectory(config: HostConfig, input: string): string {
+  const raw = expandHome(input.trim().replace(/^"(.*)"$/, "$1"));
+  if (!raw || !path.isAbsolute(raw)) throw new AllowedDirectoryError("notAbsolute");
+  const dir = path.resolve(raw);
+  let isDir = false;
+  try {
+    isDir = fs.statSync(dir).isDirectory();
+  } catch {
+    // reported below
+  }
+  if (!isDir) throw new AllowedDirectoryError("notFound", dir);
+  if (isRootDirectory(dir)) throw new AllowedDirectoryError("isRoot", dir);
+  const existing = config.allowedDirectories.find((d) => sameDir(d, dir));
+  if (existing) return existing;
+  if (config.allowedDirectories.length >= MAX_ALLOWED_DIRECTORIES) throw new AllowedDirectoryError("tooMany");
+  config.allowedDirectories = [...config.allowedDirectories, dir];
+  saveConfig(config);
+  return dir;
+}
+
+export function removeAllowedDirectory(config: HostConfig, dir: string): void {
+  config.allowedDirectories = config.allowedDirectories.filter((d) => !sameDir(d, dir));
   saveConfig(config);
 }
 

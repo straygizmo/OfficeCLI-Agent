@@ -110,6 +110,13 @@ button:disabled { opacity: 0.5; cursor: default; }
 .provider-row { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-size: 12px; }
 .provider-row .muted { word-break: break-all; }
 .provider-row > span:last-child { flex-shrink: 0; white-space: nowrap; }
+/* Long paths lose their start, not the folder name: rtl puts the ellipsis on the left, <bdi dir="ltr"> keeps the path's own order. */
+.dir-path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; direction: rtl; text-align: left; }
+.dir-add { display: flex; gap: 4px; align-items: center; }
+.dir-add input { flex: 1; min-width: 0; font: inherit; font-size: 12px; padding: 3px 6px; border: 1px solid var(--border); border-radius: 4px; background: var(--bg); color: var(--fg); }
+.dir-add .small-btn { margin-left: 0; }
+.dir-add .small-btn:disabled { opacity: 0.5; cursor: default; }
+.error-text { color: var(--err); margin: 0; word-break: break-all; }
 .small-btn { border: 1px solid var(--border); background: transparent; color: var(--fg); padding: 2px 8px; border-radius: 4px; cursor: pointer; font-size: 11px; margin-left: 4px; }
 .provider-editor { display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px solid var(--border); border-radius: 6px; }
 .provider-editor label { display: flex; flex-direction: column; gap: 2px; font-size: 12px; }

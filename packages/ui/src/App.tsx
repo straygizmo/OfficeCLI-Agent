@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   COPILOT_PROVIDER,
+  MAX_ALLOWED_DIRECTORIES,
   type AgentEvent,
+  type AllowedDirectoryError,
   type AttachmentInput,
   type ByokProviderInput,
   type Catalog,
@@ -100,6 +102,22 @@ function sessionOptionsDiffer(a: SessionSettings, b: SessionSettings): boolean {
   );
 }
 
+function allowedDirErrorText(error: AllowedDirectoryError | undefined): string {
+  if (!error) return "";
+  switch (error.code) {
+    case "notAbsolute":
+      return t.allowedDirsNotAbsolute;
+    case "notFound":
+      return t.allowedDirsNotFound(error.detail ?? "");
+    case "isRoot":
+      return t.allowedDirsIsRoot(error.detail ?? "");
+    case "tooMany":
+      return t.allowedDirsLimit(MAX_ALLOWED_DIRECTORIES);
+    default:
+      return t.error(error.detail ?? "");
+  }
+}
+
 export function App({ hostApp: initialHostApp }: Props) {
   // The add-in knows the real application; the host echoes it back in `ready`.
   const [hostApp, setHostApp] = useState<HostApp>(initialHostApp);
@@ -118,6 +136,10 @@ export function App({ hostApp: initialHostApp }: Props) {
   const [status, setStatus] = useState<string>("");
   const [info, setInfo] = useState<{ workspaceDir: string; officecliAvailable: boolean; allowedDirectories: string[] } | null>(null);
   const [catalog, setCatalog] = useState<Catalog | null>(null);
+  // Folder path typed into the allowed-folders form, and the host's reason for refusing the last add.
+  const [newDir, setNewDir] = useState("");
+  const [dirError, setDirError] = useState("");
+  const addingDirRef = useRef(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [pending, setPending] = useState<PendingAttachment[]>([]);
   const [dragOver, setDragOver] = useState(false);
@@ -234,6 +256,13 @@ export function App({ hostApp: initialHostApp }: Props) {
           break;
         case "catalog":
           setCatalog(message.catalog);
+          break;
+        case "allowedDirectories":
+          setInfo((prev) => (prev ? { ...prev, allowedDirectories: message.allowedDirectories } : prev));
+          setDirError(allowedDirErrorText(message.error));
+          // Only the answer to an add clears the form; a removal leaves what is being typed.
+          if (addingDirRef.current && !message.error) setNewDir("");
+          addingDirRef.current = false;
           break;
         case "agent.event":
           handleEvent(message.event);
@@ -692,6 +721,58 @@ export function App({ hostApp: initialHostApp }: Props) {
             )}
             <p className="muted small hint">{t.imageGenerationHint}</p>
           </div>
+          {info && (
+            <div className="provider-list">
+              <span className="muted small">
+                {t.allowedDirs} ({info.allowedDirectories.length}/{MAX_ALLOWED_DIRECTORIES})
+              </span>
+              {info.allowedDirectories.length === 0 && <span className="muted small">{t.allowedDirsNone}</span>}
+              {info.allowedDirectories.map((dir) => (
+                <div key={dir} className="provider-row">
+                  <code className="dir-path" title={dir}>
+                    <bdi dir="ltr">{dir}</bdi>
+                  </code>
+                  <span>
+                    <button className="small-btn" onClick={() => openPath(dir)}>
+                      {t.open}
+                    </button>
+                    <button className="small-btn" onClick={() => clientRef.current?.send({ type: "allowedDirectories.remove", path: dir })}>
+                      {t.delete}
+                    </button>
+                  </span>
+                </div>
+              ))}
+              {info.allowedDirectories.length >= MAX_ALLOWED_DIRECTORIES ? (
+                <span className="muted small">{t.allowedDirsLimit(MAX_ALLOWED_DIRECTORIES)}</span>
+              ) : (
+                <form
+                  className="dir-add"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!newDir.trim()) return;
+                    setDirError("");
+                    addingDirRef.current = true;
+                    clientRef.current?.send({ type: "allowedDirectories.add", path: newDir });
+                  }}
+                >
+                  <input
+                    value={newDir}
+                    placeholder="C:\Users\…\Documents"
+                    onChange={(e) => {
+                      setNewDir(e.target.value);
+                      setDirError("");
+                    }}
+                    aria-label={t.allowedDirsAdd}
+                  />
+                  <button type="submit" className="small-btn" disabled={!newDir.trim()}>
+                    {t.add}
+                  </button>
+                </form>
+              )}
+              {dirError && <p className="small error-text">{dirError}</p>}
+              <p className="muted small hint">{t.allowedDirsHint}</p>
+            </div>
+          )}
           <Toggle
             checked={settings.session.autoApproveReadOnly ?? true}
             onChange={(next) => updateSession({ autoApproveReadOnly: next })}
@@ -714,7 +795,6 @@ export function App({ hostApp: initialHostApp }: Props) {
               <div>{t.workspaceDir}: <code>{info.workspaceDir}</code></div>
               <div>officecli: {info.officecliAvailable ? t.officecliAvailable : t.officecliNotFound}</div>
               <div>{t.hostBuild}: {hostBuild || t.unknown}</div>
-              <div>{t.allowedDirs}: {info.allowedDirectories.length ? info.allowedDirectories.join(", ") : t.allowedDirsNone}</div>
               {catalog && (
                 <>
                   <div>{t.copilotMcpConfig}: <code>{catalog.mcpConfigPath}</code></div>
